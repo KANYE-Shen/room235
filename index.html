@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Room 235 · 室内场景理解</title>
+<meta name="description" content="在浏览器里对一张室内照片做语义分割、目标检测和单目深度估计，查看特征图与锚框。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23006d64' d='M1 8 16 0 31 8 16 16Z'/%3E%3Cpath fill='%23f29c48' d='M1 10 15 18V32L1 24Z'/%3E%3Cpath fill='%23223d40' d='M31 10 17 18V32L31 24Z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="defs" aria-hidden="true"><defs>
+<symbol id="upload" viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></symbol>
+<symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+<symbol id="seg" viewBox="0 0 24 24"><path d="M3 6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3ZM3 15l6-6 5 5 7-7M9 9V3m5 11v7"/></symbol>
+<symbol id="det" viewBox="0 0 24 24"><path d="M3 8V3h5M16 3h5v5m0 8v5h-5m-8 0H3v-5M7 8h10v8H7Z"/></symbol>
+<symbol id="dep" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="M12 2 3 6c0 9 4 13 9 16 5-3 9-7 9-16ZM8 12l3 3 5-6"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h18m-7-7 7 7-7 7"/></symbol>
+<symbol id="arrows" viewBox="0 0 24 24"><path d="M9 17l-5-5 5-5m6 0 5 5-5 5"/></symbol>
+<symbol id="aim" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/><circle cx="12" cy="12" r="7.5"/></symbol>
+</defs></svg>
+<header><div class="wrap bar">
+  <div class="brand"><svg width="34" height="34" viewBox="0 0 32 32" aria-hidden="true"><path fill="#078478" d="M1 8 16 0 31 8 16 16Z"/><path fill="#f09a48" d="M1 10 15 18V32L1 24Z"/><path fill="#203d41" d="M31 10 17 18V32L31 24Z"/></svg>Room <span>235</span></div>
+  <nav><button id="studioTab" aria-pressed="true">场景分析</button><button id="learnTab" aria-pressed="false">模型原理</button></nav>
+  <div class="local"><svg class="ic"><use href="#shield"/></svg>照片仅在本机处理</div>
+</div></header>
+<main class="wrap">
+<section class="heading">
+  <div><h1 id="title">室内场景理解</h1>
+  <p id="subtitle">拖入一张室内照片，查看每个像素的类别与估计深度。</p></div>
+  <div class="actions"><button id="save" class="btn" disabled><svg class="ic"><use href="#down"/></svg>导出 PNG</button>
+  <button class="btn primary" id="choose"><svg class="ic"><use href="#upload"/></svg>上传图片</button><input type="file" hidden id="file" accept="image/jpeg,image/png,image/webp"></div>
+</section>
+<div id="error" role="alert" hidden></div>
+<div id="engineError" role="alert" hidden><span></span><button id="retry">重新加载</button></div>
+<section id="studio" class="workspace">
+  <div class="editor">
+    <div class="toolbar">
+      <div id="layers" class="layers">
+        <button data-layer="seg" aria-pressed="true"><svg class="ic"><use href="#seg"/></svg>语义分割</button>
+        <button data-layer="det" aria-pressed="false"><svg class="ic"><use href="#det"/></svg>目标检测</button>
+        <button data-layer="dep" aria-pressed="false"><svg class="ic"><use href="#dep"/></svg>单目深度</button>
+      </div>
+      <label class="toggle"><input type="checkbox" id="compare" checked><i></i>对比原图</label>
+    </div>
+    <div id="stage">
+      <div id="frame">
+        <canvas id="view" width="1280" height="842" aria-label="点击图像查看该处的预测结果" tabindex="0"></canvas>
+        <div id="badges"><span>原图</span><span id="layerTitle">语义分割</span></div>
+        <div id="divider" role="slider" tabindex="0" aria-label="原图占比" aria-valuemin="0" aria-valuemax="100" aria-valuenow="37"><b><svg class="ic"><use href="#arrows"/></svg></b></div>
+        <div id="pin" hidden></div>
+      </div>
+      <div id="load" role="status"><span class="spinner"></span><span id="loading">正在读取示例</span></div>
+    </div>
+    <div class="readout"><span class="read"><svg class="ic"><use href="#aim"/></svg><span id="inspect" aria-live="polite">点击图像查看像素</span></span><span id="meta"></span></div>
+    <div id="examples"><span>试试样图</span>
+      <button data-sample="1643383"><img src="photos/ext-1643383.jpg" alt="客餐厅"><span>客餐厅</span></button>
+      <button data-sample="1454806"><img src="photos/ext-1454806.jpg" alt="卧室"><span>卧室</span></button>
+      <button data-sample="1571460"><img src="photos/ext-1571460.jpg" alt="复式客厅"><span>复式客厅</span></button>
+    </div>
+  </div>
+  <aside>
+    <section id="segPanel">
+      <div class="row"><h2>分割结果</h2><span id="count"></span></div>
+      <div class="controls"><div class="row"><label for="alpha">蒙版不透明度</label><output for="alpha" id="alphaText">68%</output></div>
+      <input id="alpha" type="range" min="0" max="100" value="68"></div>
+      <div class="row label"><span>类别 · 点击高亮</span><span>像素占比</span></div>
+      <div id="legend"></div>
+      <button id="clear" hidden>显示全部类别</button>
+    </section>
+    <section id="detPanel" hidden>
+      <div class="row"><h2>检测结果</h2><span id="boxCount"></span></div>
+      <div class="controls"><div class="row"><label for="cut">最低置信度</label><output id="cutText" for="cut">0.28</output></div>
+      <input id="cut" type="range" min="5" max="95" value="28"></div>
+      <div class="row label"><span>目标 · 置信度</span><span>表面深度</span></div><div id="found"></div>
+      <p>仅检测椅子、沙发、床、桌子和电视。深度取框内同类像素的中位数。若少于 20 个或占比不足 8%，显示「不足」。</p>
+    </section>
+    <section id="depPanel" hidden>
+      <h2>深度分布</h2>
+      <div class="spectrum"></div><div class="row"><span>近 0.1 m</span><span>远 10 m</span></div>
+      <div class="measure"><span>当前像素</span><strong id="z">—</strong><p id="where">在图中选一点，读取沿相机光轴的估计深度。</p></div>
+      <div id="depths"></div>
+      <p>结果来自单张照片。相机焦距、拍摄角度和物体实际大小都会影响估计值，不能代替实测。</p>
+    </section>
+    <button class="guide" id="guide">查看网络结构和特征图 <svg class="ic"><use href="#arrow"/></svg></button>
+  </aside>
+</section>
+<section id="learn" hidden>
+  <section class="flow">
+    <div class="source"><img id="mini" alt="当前图片"><strong>同一张 RGB</strong><small>3 × 240 × 320</small></div>
+    <div class="paths">
+      <button data-go="det"><span>02　目标检测</span><b>MobileNetV3-Large</b><i>→</i><b>SSDLite 多尺度预测头</b><i>→</i><em>5 类目标框</em></button>
+      <button data-go="seg"><span>03　语义分割</span><b>MobileNetV3-Large</b><i>→</i><b>多尺度上下文 + 跳连解码</b><i>→</i><em>13 类像素图</em></button>
+      <button data-go="dep"><span>05　单目深度</span><b>ResNet18</b><i>→</i><b>U-Net 式跳连解码</b><i>→</i><em>米制深度图</em></button>
+    </div>
+  </section>
+  <p>三套参数独立训练。Notebook 依次调用检测、分割和深度网络，网页按需加载。点上方任一行看对应的预测。</p>
+  <section class="lesson">
+    <h2>一个位置，六个锚框</h2>
+    <div class="demo">
+      <div>
+        <div class="gridFrame"><canvas width="800" height="800" id="grid" aria-label="检测特征图，点击或用方向键切换格点" tabindex="0"></canvas></div>
+        <div class="row key"><span><b></b>锚框</span><span><b></b>选中的锚框</span><span><b></b>回归后的框</span></div>
+      </div>
+      <div>
+        <div class="row"><strong>特征图的高 × 宽</strong><label class="toggle"><input type="checkbox" id="heat"><i></i>显示特征响应</label></div>
+        <div id="sizes"></div>
+        <div id="scaleInfo"></div>
+        <p>点图换位置，点下方尺寸换锚框。数值按检测器的 320 × 320 输入计算，灰边是补齐区域。</p>
+        <div id="shapes"></div>
+        <div id="anchorInfo" aria-live="polite"></div>
+        <button class="btn" id="strongest">定位最强的前景预测</button>
+      </div>
+    </div>
+    <details open><summary>为什么细网格有助于找小物体？</summary>
+      <p>特征图形状是 [批量, 通道, 高, 宽]。在 20 × 20 这一层，每个位置有 672 个数，概括周围的纹理和形状。开启「特征响应」后，颜色反映该位置各通道绝对值的均值，亮度按当前层缩放。它不等于目标置信度。</p>
+      <p>同一把宽 32 像素的椅子，横跨 20 × 20 网格的两个间距，却只占 5 × 5 网格的半个间距。前者中心更密，锚框也较小。后者通常拥有更大的感受野并配大框。格点间距和感受野是两个概念，各层也没有固定的目标大小界限。</p>
+    </details>
+    <details><summary>3,234 个锚框怎样变成最后的框？</summary>
+      <p>第 i 行、第 j 列从 0 开始，中心是 ((j + 0.5) / W, (i + 0.5) / H)。每处放两个正方形和四个长方形。基础尺度依次为 0.20、0.35、0.50、0.65、0.80、0.95，末尾补 1.00 用于插值。两个正方形分别取当前尺度和相邻尺度的几何平均。长方形取宽高比 r 为 2、1/2、3、1/3，宽高为 s√r 和 s/√r，单边上限为 1。</p>
+      <p class="math">6 × (20² + 10² + 5² + 3² + 2² + 1²) = 3,234</p>
+      <p>每个锚框预测 6 个分类分数（含背景）和 4 个回归量。中心横坐标 x′ = x + tₓw / 10，宽度 w′ = w exp(tw / 5)。纵坐标与高度同理。实现会限制指数并把结果裁到图内。</p>
+      <p>用 softmax 算各类概率。每个前景类别先取前 200 个候选，去掉低分和无效框。保留高分框，抑制与它 IoU 大于 0.50 的同类框，再按展示阈值筛选。黄色回归框只是候选，背景概率可能更高。</p>
+    </details>
+    <details><summary>普通卷积和深度可分离卷积各做了什么？</summary>
+      <p>两者都是 CNN 能用的卷积。假设输入、输出各 64 通道，保持空间分辨率，忽略偏置。</p>
+      <div class="conv"><strong>普通卷积</strong><span>3 × 3 同时提取邻域与通道信息</span><b>9 × 64 × 64 = 36,864</b></div>
+      <div class="conv"><strong>深度可分离</strong><span>每通道 3 × 3 → 逐点 1 × 1 混合通道</span><b>9 × 64 + 64 × 64 = 4,672</b></div>
+      <p>卷积核权重减少约 87.3%。实际延迟还受内存访问和硬件影响。这里的「深度」指特征通道，与估计物体的远近无关。</p>
+    </details>
+  </section>
+</section>
+<footer><span>Room 235　·　NYU Depth V2　/　ONNX Runtime Web</span><details><summary>样图与模型来源</summary>
+<p>样图来自 Pexels，分别为 <a href="https://www.pexels.com/photo/1643383/" rel="noreferrer" target="_blank">客餐厅</a>、<a href="https://www.pexels.com/photo/1454806/" rel="noreferrer" target="_blank">卧室</a> 和 <a href="https://www.pexels.com/photo/1571460/" rel="noreferrer" target="_blank">复式客厅</a>。三张照片均在本项目的 NYU 训练和测试集之外。</p>
+<p>模型使用 TorchVision 的 COCO 和 ImageNet 预训练权重，在 NYU Depth V2 上微调。浏览器推理由 ONNX Runtime Web 1.22.0 提供。<a href="ort/LICENSE.txt" target="_blank" rel="noreferrer">许可</a> · <a href="ort/ThirdPartyNotices.txt" target="_blank" rel="noreferrer">第三方声明</a></p>
+</details></footer>
+</main>
+<div id="drop" hidden>松开以分析图片</div>
+<script src="labels.js"></script>
+<script src="model.js"></script>
+<script src="app.js"></script>
+<script src="learn.js"></script>
+</body>
+</html>
